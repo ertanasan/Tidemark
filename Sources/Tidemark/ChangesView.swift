@@ -151,6 +151,7 @@ struct ChangesView: View {
     private func label(_ ref: SnapshotRef) -> String {
         var s = "Scan of \(Fmt.date(ref.date)) (\(Self.rel.localizedString(for: ref.date, relativeTo: Date())))"
         if ref.root != m.root?.name { s += " of \(ref.root)" }
+        if let free = ref.free { s += " — \(Fmt.size(free, m.unit)) free" }
         return s
     }
 
