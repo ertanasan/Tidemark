@@ -18,10 +18,13 @@ struct SnapshotRef: Hashable, Identifiable {
     let root: String
     let date: Date
     let url: URL
+    /// Free space on the volume when the scan was saved; nil for snapshots that didn't record it.
+    let free: Int64?
     var id: URL { url }
 }
 
-/// ~/Library/Application Support/Tidemark/Snapshots/<percent-encoded root>/<unix time>.json
+/// ~/Library/Application Support/Tidemark/Snapshots/<percent-encoded root>/<unix time>[-<free bytes>].json
+/// Free space is in the name so listing snapshots doesn't have to read them.
 enum SnapshotStore {
     /// Smaller folders aren't recorded; one missing from a snapshot was below this.
     static let floor: Int64 = 25 << 20
@@ -52,10 +55,13 @@ enum SnapshotStore {
         walk(root, root.name)
         let snap = Snapshot(root: root.name, date: date, folders: out)
         let f = folder(for: root.name)
+        let free = (try? URL(fileURLWithPath: root.name).resourceValues(forKeys: [.volumeAvailableCapacityKey]))?
+            .volumeAvailableCapacity
+        let file = "\(Int(date.timeIntervalSince1970))" + (free.map { "-\($0)" } ?? "") + ".json"
         do {
             try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
             try JSONEncoder().encode(snap)
-                .write(to: f.appendingPathComponent("\(Int(date.timeIntervalSince1970)).json"), options: .atomic)
+                .write(to: f.appendingPathComponent(file), options: .atomic)
         } catch {
             NSLog("Tidemark: couldn't save snapshot: \(error)")
         }
@@ -83,8 +89,10 @@ enum SnapshotStore {
     private static func refs(in folder: URL, root: String) -> [SnapshotRef] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return files.compactMap { u in
-            guard u.pathExtension == "json", let t = Double(u.deletingPathExtension().lastPathComponent) else { return nil }
-            return SnapshotRef(root: root, date: Date(timeIntervalSince1970: t), url: u)
+            let parts = u.deletingPathExtension().lastPathComponent.split(separator: "-")
+            guard u.pathExtension == "json", let t = parts.first.flatMap({ Double($0) }) else { return nil }
+            return SnapshotRef(root: root, date: Date(timeIntervalSince1970: t), url: u,
+                               free: parts.count > 1 ? Int64(parts[1]) : nil)
         }
         .sorted { $0.date > $1.date }
     }
